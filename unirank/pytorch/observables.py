@@ -29,6 +29,12 @@ Two hooks:
     against the baseline. It has to be cheap to be worth running -- a full epoch
     is 45 minutes here, and a check that costs as much as the thing it guards
     does not get run.
+
+`short_valid_eval()`
+    Whether a short run evaluates the validation split once before it stops.
+    Off, a short run produces no metric block at all, which is what the A/A
+    sanity run above wants. On, the harness gets a comparable number out of a
+    quarter-epoch run without paying for a full one.
 """
 
 import logging
@@ -50,9 +56,24 @@ def _is_main_process():
 
 _OBSV_ENABLED = os.environ.get("MR_OBSV", "0") == "1"
 
+#: Whether the model is in training mode. Published by `RankModel.train()`, which every
+#: `.train()` / `.eval()` transition goes through, and read by `emit_observable`. True
+#: initially so that a probe firing before the first transition is not lost.
+_IN_TRAINING = True
+
 
 def enabled():
     return _OBSV_ENABLED
+
+
+def set_training_phase(flag):
+    """Record the model's train/eval phase for `emit_observable` to gate on."""
+    global _IN_TRAINING
+    _IN_TRAINING = bool(flag)
+
+
+def training_phase():
+    return _IN_TRAINING
 
 
 def emit_observable(name, value, step):
@@ -61,10 +82,18 @@ def emit_observable(name, value, step):
     Rank 0 only: under DDP every rank would emit its own value, and a consumer
     reading them as one series would silently mix two different numbers.
 
+    Training-phase forward passes only. A probe sits in a module's `forward`, which
+    also runs during evaluation, and both sets of points carry a step number from the
+    same counter -- so a consumer reading them as one series mixes a pass over the
+    validation split into the training trajectory. The step numbers alone cannot
+    separate them.
+
     `.8g` keeps enough digits for the value to be compared across runs while
     staying short enough to print every step for a whole epoch.
     """
     if not _OBSV_ENABLED:
+        return
+    if not _IN_TRAINING:
         return
     if not _is_main_process():
         return
@@ -82,3 +111,16 @@ def max_steps():
         return max(0, int(os.environ.get("MR_MAX_STEPS", "0") or 0))
     except ValueError:
         return 0
+
+
+_SHORT_VALID_EVAL = os.environ.get("MR_SHORT_VALID_EVAL", "0") == "1"
+
+
+def short_valid_eval():
+    """`MR_SHORT_VALID_EVAL`: evaluate the validation split once before a short run stops.
+
+    Off by default, so that with this variable unset a short run behaves exactly as it
+    did before: it stops at `max_steps()` having written no checkpoint and reported no
+    metric block.
+    """
+    return _SHORT_VALID_EVAL

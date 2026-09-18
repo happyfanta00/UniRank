@@ -266,6 +266,17 @@ class BaseModel(nn.Module):
     def _train_forward_model(self):
         return self._ddp_model if self._ddp_model is not None else self
 
+    def train(self, mode=True):
+        """`nn.Module.train`, plus publishing the phase to the observables hook.
+
+        Every transition goes through here -- `eval()` is `train(False)` -- which makes this
+        the one place that knows whether a forward pass is a training step or an evaluation
+        pass. `emit_observable` gates on it, so a probe in a module's `forward` does not
+        append evaluation points to the training series.
+        """
+        mr_observables.set_training_phase(mode)
+        return super().train(mode)
+
     def _get_amp_context(self):
         """
         Returns the bf16 autocast context manager.
@@ -513,6 +524,8 @@ class BaseModel(nn.Module):
         # here instead of failing in load_weights on a missing path. All ranks stop
         # at the same step, so all ranks return together.
         if getattr(self, "_mr_short_run", False):
+            if mr_observables.short_valid_eval() and self.valid_gen is not None:
+                self._mr_short_valid_eval()
             if self._is_main_process():
                 logging.info("[MR] short run finished; no checkpoint was written, "
                              "skipping best-model reload")
@@ -526,6 +539,24 @@ class BaseModel(nn.Module):
         if self._is_distributed():
             self._distributed_barrier()
         self.load_weights(self.checkpoint)
+        if self._is_distributed():
+            self._distributed_barrier()
+
+    def _mr_short_valid_eval(self):
+        """One validation pass at the step a short run stopped at.
+
+        Deliberately not `eval_step()`: that routes through `checkpoint_and_earlystop`,
+        which would write a checkpoint and let early stop touch the learning rate. A short
+        run produces no best weights, so its metrics belong to the model as of its last
+        optimizer step. The header line and the metric blocks come out in the same format
+        as a step-wise eval, so the log parser needs no second case.
+        """
+        if self._is_distributed():
+            self._distributed_barrier()
+        if self._is_main_process():
+            logging.info('Evaluation @epoch {} - batch {}: '.format(
+                self._epoch_index + 1, self._batch_index + 1))
+        self.evaluate(self.valid_gen, metrics=self._monitor.get_metrics())
         if self._is_distributed():
             self._distributed_barrier()
 
