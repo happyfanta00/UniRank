@@ -5,3 +5,5 @@ __pycache__/
 checkpoints/
 dataset/
 logs/
+serving_artifacts/
+serving/cpp/build/

@@ -21,6 +21,7 @@ Base:
     early_stop_patience: 2
     pickle_feature_encoder: True
     save_best_only: True
+    keep_checkpoint: False  # True: keep the best .model file after test evaluation
     eval_steps: null
     debug_mode: False
     group_id: user_id
@@ -142,6 +143,7 @@ RankMixer_KuaiRand_Video_Action_Ablation_NumLayers_Mid:
 RankMixer_KuaiRand_Video_Action_Ablation_NumLayers_Large:
     <<: *rankmixer_kuairand_scaling_base
     num_layers: 6
+    keep_checkpoint: True
 
 # Baseline-noise probe: five runs of RankMixer_KuaiRand_Video_Action that differ in
 # nothing but `seed`. They exist to measure the run-to-run standard deviation of the

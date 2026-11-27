@@ -245,7 +245,10 @@ if __name__ == '__main__':
             if distributed and dist.is_available() and dist.is_initialized():
                 distributed_barrier(local_rank)
             if is_main_process(rank):
-                model.delete_checkpoint()
+                if params.get("keep_checkpoint", False):
+                    logging.info("Keep model checkpoint: {}".format(model.checkpoint))
+                else:
+                    model.delete_checkpoint()
             if distributed and dist.is_available() and dist.is_initialized():
                 distributed_barrier(local_rank)
 
